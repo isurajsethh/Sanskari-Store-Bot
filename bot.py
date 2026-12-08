@@ -1162,39 +1162,54 @@ async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
 
 
-async def start_health_server():
-    app = web.Application()
+async def run_health_and_bot():
+    if not BOT_TOKEN:
+        raise RuntimeError("BOT_TOKEN environment variable missing hai.")
 
-    async def health(request):
+    app_web = web.Application()
+
+    async def health(_request):
         return web.Response(text="OK - Sanskari Store Running")
 
-    app.router.add_get("/", health)
-    app.router.add_get("/health", health)
-    runner = web.AppRunner(app)
+    app_web.router.add_get("/", health)
+    app_web.router.add_get("/health", health)
+
+    runner = web.AppRunner(app_web)
     await runner.setup()
     site = web.TCPSite(runner, "0.0.0.0", PORT)
     await site.start()
     logger.info(f"Health server running on port {PORT}")
 
+    tg_app = ApplicationBuilder().token(BOT_TOKEN).build()
+    tg_app.add_handler(CommandHandler("start", cmd_start))
+    tg_app.add_handler(CommandHandler("list", cmd_list))
+    tg_app.add_handler(CommandHandler("status", cmd_status))
+    tg_app.add_handler(CommandHandler("purchased", cmd_purchased))
+    tg_app.add_handler(CommandHandler("add", cmd_add))
+    tg_app.add_handler(CallbackQueryHandler(on_callback))
+    tg_app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, on_message))
+
+    await tg_app.initialize()
+    await tg_app.start()
+    await tg_app.updater.start_polling(drop_pending_updates=True)
+
+    try:
+        while True:
+            await asyncio.sleep(3600)
+    finally:
+        await tg_app.updater.stop()
+        await tg_app.stop()
+        await tg_app.shutdown()
+        await runner.cleanup()
+
 
 def main():
-    if not BOT_TOKEN:
-        raise RuntimeError("BOT_TOKEN environment variable missing hai.")
-
-    app = ApplicationBuilder().token(BOT_TOKEN).build()
-    app.add_handler(CommandHandler("start", cmd_start))
-    app.add_handler(CommandHandler("list", cmd_list))
-    app.add_handler(CommandHandler("status", cmd_status))
-    app.add_handler(CommandHandler("purchased", cmd_purchased))
-    app.add_handler(CommandHandler("add", cmd_add))
-    app.add_handler(CallbackQueryHandler(on_callback))
-    app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, on_message))
-
-    async def post_init(_application):
-        await start_health_server()
-
-    app.post_init = post_init
-    app.run_polling(drop_pending_updates=True)
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    try:
+        loop.run_until_complete(run_health_and_bot())
+    finally:
+        loop.close()
 
 
 if __name__ == "__main__":
